@@ -96,6 +96,7 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
     private String remoteLearningDeviceName;
     private String remoteLearningProtocol;
     private String remoteLearningConsumerName;
+    private int remoteLearningPhotoKeyCode;
     private boolean remoteMotionPressed;
     private final int[] remoteLearningCodes = new int[6];
     private final Runnable finishRemoteGestureLearning = () -> saveLearnedRemote();
@@ -508,6 +509,7 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
         remoteLearningDeviceName = null;
         remoteLearningProtocol = null;
         remoteLearningConsumerName = null;
+        remoteLearningPhotoKeyCode = 0;
         remoteMotionPressed = false;
         handler.removeCallbacks(finishRemoteGestureLearning);
         java.util.Arrays.fill(remoteLearningCodes, 0);
@@ -526,6 +528,7 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
                     remoteLearningDeviceName = null;
                     remoteLearningProtocol = null;
                     remoteLearningConsumerName = null;
+                    remoteLearningPhotoKeyCode = 0;
                     remoteMotionPressed = false;
                     java.util.Arrays.fill(remoteLearningCodes, 0);
                     remoteLearningProgress.setText("现在按上键（1/6）");
@@ -534,19 +537,25 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
                     Toast.makeText(this, "开始学习，请按上键", Toast.LENGTH_SHORT).show();
                 }));
         remoteLearningDialog.setOnKeyListener((dialog, keyCode, event) -> {
-            if (keyCode == KeyEvent.KEYCODE_BACK) return false;
+            InputDevice device = InputDevice.getDevice(event.getDeviceId());
+            boolean externalRemote = device != null && device.isExternal();
+            if (keyCode == KeyEvent.KEYCODE_BACK && !externalRemote) return false;
             if (remoteLearningIndex == 0 && remoteLearningProgress.getText().toString().startsWith("准备好"))
-                return false;
+                return keyCode == KeyEvent.KEYCODE_BACK && externalRemote;
             if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
             if (event.getRepeatCount() != 0) return true;
-            InputDevice device = InputDevice.getDevice(event.getDeviceId());
             int scanCode = event.getScanCode();
-            if (device == null || !device.isExternal()) return true;
+            if (!externalRemote) return true;
             if (remoteLearningProtocol != null && !"keys".equals(remoteLearningProtocol)) {
-                if (remoteLearningIndex >= 5 && (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP
-                        || event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN)) {
-                    remoteLearningConsumerName = normalizeConsumerName(device.getName());
-                    remoteLearningProgress.setText("已识别第六键的媒体接口。继续按第六键完成学习（6/6）");
+                String candidateConsumerName = normalizeConsumerName(device.getName());
+                String expectedConsumerName = normalizeConsumerName(remoteLearningDeviceName);
+                if (remoteLearningIndex >= 5 && scanCode > 0
+                        && expectedConsumerName.equals(candidateConsumerName)) {
+                    remoteLearningConsumerName = candidateConsumerName;
+                    remoteLearningPhotoKeyCode = scanCode;
+                    remoteLearningProgress.setText("已识别第六键（" + event.getKeyCode() + "），正在保存学习结果…");
+                    handler.removeCallbacks(finishRemoteGestureLearning);
+                    saveLearnedRemote();
                 }
                 return true;
             }
@@ -616,8 +625,8 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
                 remoteLearningProgress.setText("已记录 " + BUTTON_LABELS[remoteLearningIndex - 1]
                         + "。现在按" + BUTTON_LABELS[remoteLearningIndex] + "（" + (remoteLearningIndex + 1) + "/6）");
             } else {
-                remoteLearningProgress.setText("六键已记录，正在确认是否还有单独的第六键接口…");
-                handler.postDelayed(finishRemoteGestureLearning, 250);
+                remoteLearningProgress.setText("六键已记录，正在等待第六键的独立媒体按键…");
+                handler.postDelayed(finishRemoteGestureLearning, 1200);
             }
         }
         return true;
@@ -632,6 +641,7 @@ public final class MainActivity extends Activity implements MapperConnection.Lis
                     .put("protocol", remoteLearningProtocol);
             if (remoteLearningConsumerName != null) {
                 learned.put("consumerName", remoteLearningConsumerName);
+                if (remoteLearningPhotoKeyCode > 0) learned.put("photoKeyCode", remoteLearningPhotoKeyCode);
             } else if ("gesture".equals(remoteLearningProtocol)) {
                 learned.put("consumerName", normalizeConsumerName(remoteLearningDeviceName));
             }

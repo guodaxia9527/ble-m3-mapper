@@ -590,6 +590,10 @@ public final class MapperUserService extends IMapperService.Stub {
                     command.add("--consumer");
                     command.add(remote.consumerName);
                 }
+                if (remote.photoKeyCode > 0) {
+                    command.add("--photo-key");
+                    command.add(String.valueOf(remote.photoKeyCode));
+                }
                 command.add("--protocol");
                 command.add("auto");
             }

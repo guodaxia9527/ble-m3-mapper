@@ -219,7 +219,7 @@ static void finish_before_disconnect(struct gesture *gesture) {
 }
 
 static void process_event(struct gesture *gesture, int source, const struct input_event *event,
-                          int64_t now_ms, bool beauty) {
+                          int64_t now_ms, bool beauty, int photo_key_code) {
     if (event->type == EV_SYN && event->code == SYN_DROPPED) {
         memset(gesture, 0, sizeof(*gesture));
         gesture->resync = true;
@@ -233,6 +233,11 @@ static void process_event(struct gesture *gesture, int source, const struct inpu
         return;
     }
     int64_t stamp = event_us(event);
+    if (photo_key_code > 0 && event->type == EV_KEY && event->value == 1 &&
+            event->code == photo_key_code) {
+        printf("ACTION PHOTO dx=0 dy=0\n");
+        return;
+    }
     if (source == 1) {
         if (event->type == EV_KEY && event->value == 1 &&
             (event->code == KEY_VOLUMEUP || event->code == KEY_VOLUMEDOWN)) {
@@ -312,14 +317,14 @@ static int replay(const char *path, bool beauty) {
         int64_t now_ms = event_us(&event) / 1000;
         if (now_ms > latest_ms) latest_ms = now_ms;
         if (gesture.pending && latest_ms >= gesture.pending_until_ms) finish_gesture(&gesture);
-        process_event(&gesture, strcmp(source, "consumer") == 0, &event, latest_ms, beauty);
+        process_event(&gesture, strcmp(source, "consumer") == 0, &event, latest_ms, beauty, 0);
     }
     finish_gesture(&gesture);
     fclose(file);
     return 0;
 }
 
-static int listen_events(int *fds, int64_t deadline, bool beauty) {
+static int listen_events(int *fds, int64_t deadline, bool beauty, int photo_key_code) {
     struct gesture gesture = {0};
     struct pollfd descriptors[2] = {{.fd=fds[0], .events=POLLIN}, {.fd=fds[1], .events=POLLIN}};
     printf("LISTENER_READY six_buttons=true threshold=%d\n", MOVEMENT_THRESHOLD);
@@ -350,6 +355,7 @@ static int listen_events(int *fds, int64_t deadline, bool beauty) {
         struct tagged_event batch[128];
         size_t count = 0;
         for (int source = 0; source < 2; ++source) {
+            if (fds[source] < 0) continue;
             if (descriptors[source].revents & (POLLHUP | POLLERR | POLLNVAL)) {
                 printf("DEVICE_DISCONNECTED source=%d\n", source);
                 finish_before_disconnect(&gesture);
@@ -369,7 +375,7 @@ static int listen_events(int *fds, int64_t deadline, bool beauty) {
         }
         qsort(batch, count, sizeof(batch[0]), by_timestamp);
         for (size_t i = 0; i < count; ++i)
-            process_event(&gesture, batch[i].source, &batch[i].event, now, beauty);
+            process_event(&gesture, batch[i].source, &batch[i].event, now, beauty, photo_key_code);
     }
     fprintf(stderr, "STOP signal=%d\n", (int)stop_signal);
     return 0;
@@ -398,7 +404,7 @@ static int detect_gesture_protocol(int fd) {
 }
 
 static int listen_named_gesture(const char *device_name, const char *consumer_name,
-                                int requested_protocol, int seconds) {
+                                int requested_protocol, int seconds, int photo_key_code) {
     int64_t start = monotonic_ms();
     if (start < 0) return 1;
     int64_t deadline = seconds == 0 ? INT64_MAX : start + seconds * 1000LL;
@@ -409,7 +415,7 @@ static int listen_named_gesture(const char *device_name, const char *consumer_na
         fds[0] = open_target(path, sizeof(path), device_name, true);
         if (fds[0] >= 0 && consumer_name != NULL && consumer_name[0] != '\0')
             fds[1] = open_target(path, sizeof(path), consumer_name, true);
-        if (fds[0] < 0 || (consumer_name != NULL && consumer_name[0] != '\0' && fds[1] < 0)) {
+        if (fds[0] < 0) {
             for (int i = 0; i < 2; ++i) if (fds[i] >= 0) close(fds[i]);
             if (!waiting_logged) { printf("WAITING_FOR_DEVICE\n"); waiting_logged = true; }
             struct timespec delay = {.tv_sec=0, .tv_nsec=200000000};
@@ -438,7 +444,7 @@ static int listen_named_gesture(const char *device_name, const char *consumer_na
         }
         printf("REMOTE_PROFILE LearnedGesture protocol=%s\n", absolute ? "absolute" : "relative");
         waiting_logged = false;
-        if (result == 0) result = listen_events(fds, deadline, absolute);
+        if (result == 0) result = listen_events(fds, deadline, absolute, photo_key_code);
         for (int i = 0; i < 2; ++i) {
             if (grabbed[i]) ioctl(fds[i], EVIOCGRAB, 0);
             if (fds[i] >= 0) close(fds[i]);
@@ -530,7 +536,7 @@ static bool parse_key_code(const char *value, int *out) {
 static void usage(const char *program) {
     fprintf(stderr, "Usage: %s [--probe | --listen] [--seconds 0..%d]\n", program, MAX_SECONDS);
     fprintf(stderr, "       %s --listen-keys --device NAME and six --key-* CODE options\n", program);
-    fprintf(stderr, "       %s --listen-gesture --device NAME [--consumer NAME] --protocol auto|rel|abs\n", program);
+    fprintf(stderr, "       %s --listen-gesture --device NAME [--consumer NAME] [--photo-key CODE] --protocol auto|rel|abs\n", program);
     fprintf(stderr, "Supports BLE-M3 and Beauty-R1 input profiles.\n");
     fprintf(stderr, "--seconds 0 listens until stopped; exits when its parent dies.\n");
     fprintf(stderr, "Default: --listen --seconds %d. No input is injected.\n", DEFAULT_SECONDS);
@@ -545,6 +551,7 @@ int main(int argc, char **argv) {
     bool learned_keys_mode = false;
     bool learned_gesture_mode = false;
     const char *learned_consumer = NULL;
+    int learned_photo_key_code = 0;
     int learned_protocol = -1;
     bool protocol_set = false;
     const char *learned_device = NULL;
@@ -567,6 +574,8 @@ int main(int argc, char **argv) {
             learned_device = argv[++i];
         } else if (strcmp(argv[i], "--consumer") == 0 && i + 1 < argc) {
             learned_consumer = argv[++i];
+        } else if (strcmp(argv[i], "--photo-key") == 0 && i + 1 < argc) {
+            if (!parse_key_code(argv[++i], &learned_photo_key_code)) { usage(argv[0]); return 2; }
         } else if (strcmp(argv[i], "--protocol") == 0 && i + 1 < argc) {
             const char *protocol = argv[++i];
             protocol_set = true;
@@ -624,7 +633,8 @@ int main(int argc, char **argv) {
     }
     if (learned_gesture_mode) {
         if (learned_device == NULL || learned_device[0] == '\0' || !protocol_set) { usage(argv[0]); return 2; }
-        return listen_named_gesture(learned_device, learned_consumer, learned_protocol, seconds);
+        return listen_named_gesture(learned_device, learned_consumer, learned_protocol, seconds,
+                                    learned_photo_key_code);
     }
     int64_t start = monotonic_ms();
     if (start < 0) return 1;
@@ -680,7 +690,7 @@ int main(int argc, char **argv) {
         }
         printf("REMOTE_PROFILE %s\n", beauty ? "Beauty-R1" : "BLE-M3");
         waiting_logged = false;
-        if (result == 0 && !probe) result = listen_events(fds, deadline, beauty);
+        if (result == 0 && !probe) result = listen_events(fds, deadline, beauty, 0);
         for (int i = 0; i < 2; ++i) {
             if (grabbed[i]) ioctl(fds[i], EVIOCGRAB, 0);
             close(fds[i]);

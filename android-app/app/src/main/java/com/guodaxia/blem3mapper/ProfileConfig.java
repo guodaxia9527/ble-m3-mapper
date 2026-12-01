@@ -43,13 +43,16 @@ final class ProfileConfig {
         final String consumerName;
         final String protocol;
         final Map<String, Integer> keyCodes;
+        final int photoKeyCode;
 
-        LearnedRemote(String id, String deviceName, String consumerName, String protocol, Map<String, Integer> keyCodes) {
+        LearnedRemote(String id, String deviceName, String consumerName, String protocol, Map<String, Integer> keyCodes,
+                      int photoKeyCode) {
             this.id = id;
             this.deviceName = deviceName;
             this.consumerName = consumerName;
             this.protocol = protocol;
             this.keyCodes = keyCodes == null ? Collections.emptyMap() : Collections.unmodifiableMap(keyCodes);
+            this.photoKeyCode = photoKeyCode;
         }
     }
 
@@ -131,9 +134,9 @@ final class ProfileConfig {
         } else {
             JSONObject builtIn = root.optJSONObject("builtInRemotes");
             if (builtIn == null || builtIn.optBoolean("bleM3", true))
-                remotes.add(new LearnedRemote("builtin-ble-m3", "BLE-M3 Mouse", "BLE-M3 Consumer Control", "gesture", null));
+                remotes.add(new LearnedRemote("builtin-ble-m3", "BLE-M3 Mouse", "BLE-M3 Consumer Control", "gesture", null, 0));
             if (builtIn == null || builtIn.optBoolean("beautyR1", true))
-                remotes.add(new LearnedRemote("builtin-beauty-r1", "Beauty-R1", "Beauty-R1 Consumer Control", "gesture", null));
+                remotes.add(new LearnedRemote("builtin-beauty-r1", "Beauty-R1", "Beauty-R1 Consumer Control", "gesture", null, 0));
             JSONObject legacy = root.optJSONObject("learnedRemote");
             if (legacy != null) remotes.add(parseRemote(legacy, "learned-legacy"));
         }
@@ -147,6 +150,9 @@ final class ProfileConfig {
                 throw new IllegalArgumentException("学习到的遥控器名称无效");
             String protocol = remote.optString("protocol", "keys");
             String consumerName = remote.optString("consumerName", "").trim();
+            int photoKeyCode = remote.optInt("photoKeyCode", 0);
+            if (photoKeyCode < 0 || photoKeyCode > 767)
+                throw new IllegalArgumentException("学习到的第六键码无效");
             if (consumerName.length() > 255) throw new IllegalArgumentException("消费控制接口名称过长");
             if ("relative".equals(protocol) || "absolute".equals(protocol)) protocol = "gesture";
             if ("gesture".equals(protocol) && (consumerName.isEmpty() || consumerName.equals(deviceName))) {
@@ -170,7 +176,7 @@ final class ProfileConfig {
             } else if (!"gesture".equals(protocol)) {
                 throw new IllegalArgumentException("不支持的遥控器输入协议");
             }
-            return new LearnedRemote(id, deviceName, consumerName, protocol, keys);
+            return new LearnedRemote(id, deviceName, consumerName, protocol, keys, photoKeyCode);
     }
 
     /** Upgrade only the YouTube defaults covered by this feature; retain custom seconds and other apps. */
