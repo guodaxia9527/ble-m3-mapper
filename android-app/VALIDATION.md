@@ -1,5 +1,24 @@
 # 真机验证记录
 
+## 0.1.31-test Shizuku 无线调试配对恢复（2026-12-04）
+
+- 现象：Shizuku 点“启动”失败，server 未运行；logcat 报
+  `SSLV3_ALERT_CERTIFICATE_UNKNOWN`（`rikka.shizuku.U0.b`），adbd 侧 `host-25: offline`。
+  与 `logs/shizuku-wireless-failure.txt` 一致，判定为无线调试配对失效。
+- 根因：Shizuku 13.6 主界面“配对”与“启动”为两个按钮，配对码需在 Shizuku 通知中
+  输入；此前只点“启动”未完成配对。
+- 恢复：Shizuku“配对”→ 无线调试“使用配对码配对设备”（824554 / 端口 37273）→
+  通知栏“输入配对码”发送 → `AdbPairingService: Pair succeed` → Shizuku“启动”→
+  `shizuku_server` 以 shell 身份常驻（pid 13570）。
+- 首次“启动”时 mDNS 未发现服务（VPN 开启，无线调试广播 10.255.0.2）；
+  关/开一次“无线调试”后出现 `onServiceFound`，TLS 连接被信任
+  （`Received WIFI TLS connected key message: ... shizuku`）。
+- 映射 App 绑定成功：`send binder to user app`、`BleMapper: 手机端映射已启动`、
+  `MappingForegroundService isForeground=true`。
+- 结论：VPN 会提高 mDNS 首次发现失败概率但非硬阻断；非 root 无法零点击自启；
+  Shizuku `StarterActivity` / `AdbPairingTutorialActivity` 均 exported=false。
+- 详见 `android-app/SHIZUKU_WIRELESS.md`，原始日志 `logs/shizuku-pairing-recovery-20261204.txt`。
+
 ## 0.1.15-test 自适应文稿控制验证（2026-11-12）
 
 - 改动前 Git 备份为 `2c09667`（0.1.10 字幕导航基线）。本次整合此前尚未完成的
